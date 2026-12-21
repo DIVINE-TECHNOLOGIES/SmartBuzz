@@ -24,8 +24,8 @@ const pages = {
   dashboard: ['Dashboard', 'Today at a glance'],
   products: ['Products', 'Manage inventory, pricing, GST and variants'],
   stock: ['Add Stock', 'Receive new stock and keep audit history'],
-  billing: ['Billing', 'Create a clean GST invoice'],
-  invoices: ['Invoices', 'Browse saved transactions'],
+  billing: ['Billing', 'Prepare a Delivery Challan'],
+  invoices: ['Challans', 'Browse saved transactions'],
   customers: ['Customers', 'Manage customer records'],
   reports: ['Reports', 'Sales summary for accounts'],
   settings: ['Business Setup', 'Profile and inventory defaults'],
@@ -33,14 +33,14 @@ const pages = {
 
 const $ = (id) => document.getElementById(id);
 const money = (n) => Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date().toLocaleDateString('sv-SE', {timeZone:'Asia/Kolkata'});
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 
 function toast(message) {
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
-  $('toast-root').appendChild(el);
+  (document.querySelector('dialog[open]') || $('toast-root')).appendChild(el);
   setTimeout(() => el.remove(), 3600);
 }
 
@@ -136,10 +136,15 @@ function wireAuthEvents() {
 
 // ── App events (wired only after client exists and user is logged in) ─────────
 function wireAppEvents() {
+  if (state.wired) return;
+  state.wired = true;
+  $('reset-stock').onclick = resetStock;
+  $('bill-variant').onchange = showPrice;
+  document.querySelectorAll('#manual-customer-box input,#bill-date,#bill-payment,#bill-notes')
+    .forEach(input => input.oninput = renderBillLines);
   $('logout-btn').addEventListener('click', async () => {
     await state.client.auth.signOut();
-    state.session = null;
-    show('auth-view');
+    location.reload();
   });
 
   $('nav').addEventListener('click', (event) => {
@@ -262,31 +267,6 @@ async function enterApp() {
 }
 
 async function detectRole() {
-  // Determine role by checking if user is mapped as an employee.
-  // If mapped → employee, else → owner.
-  async function detectRole() {
-    try {
-      const userId = state.session.user.id;
-  
-      const { data, error } = await state.client
-        .from('employee_profiles')
-        .select('*')
-        .eq('employee_user_id', userId);
-  
-      console.log("Current User:", userId);
-      console.log("Employee Record:", data);
-      console.log("Error:", error);
-  
-      if (error) throw error;
-  
-      state.role = data.length ? 'employee' : 'owner';
-      console.log("Detected Role:", state.role);
-  
-    } catch (e) {
-      console.error(e);
-      state.role = 'owner';
-    }
-  }
   try {
     const userId = state.session.user.id;
     const { data, error } = await state.client
@@ -298,8 +278,8 @@ async function detectRole() {
     if (error) throw error;
     state.role = data ? 'employee' : 'owner';
   } catch (e) {
-    // Fallback: treat as owner if mapping check fails
-    state.role = 'owner';
+    state.role = 'employee';
+    toast('Could not verify owner access. Sign in again to retry.');
   }
 }
 
@@ -325,6 +305,31 @@ function applyRoleUI() {
 
 
 // ── Data refresh ──────────────────────────────────────────────────────────────
+async function allRows(table, column, ascending) {
+  const data = [];
+  for (;;) {
+    const result = await state.client.from(table).select('*').order(column,{ascending})
+      .order('id').range(data.length,data.length+499);
+    if (result.error) throw result.error;
+    if (!result.data.length) return {data};
+    data.push(...result.data);
+    if (result.data.length < 500) return {data};
+  }
+}
+
+async function resetStock() {
+  if (state.role !== 'owner' || state.billLines.length) return toast('Save or clear your draft first');
+  if (prompt('Zero every product and variant for this business? Older challans will no longer affect stock. This cannot be undone. Type RESET to continue.') !== 'RESET') return;
+  $('reset-stock').disabled = true;
+  try {
+    const {error} = await state.client.rpc('reset_stock');
+    if (error) throw error;
+    if (await refresh()) toast('Stock reset. Receive your new quantities below.');
+    else toast('Stock reset. Reload to see current balances.');
+  } catch (err) { toast(err.message); }
+  finally { $('reset-stock').disabled = false; }
+}
+
 async function refresh() {
   if (!state.client || !state.session) return;
   setBusy(true);
@@ -335,11 +340,11 @@ async function refresh() {
     ] = await Promise.all([
       state.client.from('business_profiles').select('*').maybeSingle(),
       state.client.from('business_settings').select('*').maybeSingle(),
-      state.client.from('products').select('*').order('name', { ascending: true }),
-      state.client.from('product_variants').select('*').order('created_at', { ascending: true }),
-      state.client.from('customers').select('*').order('created_at', { ascending: false }),
-      state.client.from('invoices').select('*').order('invoice_date', { ascending: false }).order('created_at', { ascending: false }),
-      state.client.from('invoice_items').select('*').order('created_at', { ascending: true }),
+      allRows('products', 'name', true),
+      allRows('product_variants', 'created_at', true),
+      allRows('customers', 'created_at', false),
+      allRows('invoices', 'created_at', false),
+      allRows('invoice_items', 'created_at', true),
       state.client.from('stock_movements').select('*').order('created_at', { ascending: false }).limit(40),
     ]);
 
@@ -358,6 +363,7 @@ async function refresh() {
 
     hydrateSettings();
     renderAll();
+    return true;
   } catch (err) {
     toast(err.message || 'Could not load data. Check schema setup.');
   } finally {
@@ -373,6 +379,7 @@ function navigate(page) {
     if (!allowed.has(page)) return toast('Access denied');
   }
 
+  if (state.page !== page) document.querySelector('.pages-container').scrollTop = 0;
   state.page = page;
   document.querySelectorAll('.page').forEach((el) => el.classList.remove('active'));
   $(`page-${page}`).classList.add('active');
@@ -515,14 +522,14 @@ function renderDashboard() {
   const low = state.products.filter((p) => currentStock(p) <= threshold);
 
   $('stats-grid').innerHTML = [
-    ['Revenue',       `₹${money(revenue)}`],
-    ['Invoices',      state.invoices.length],
-    ['GST Collected', `₹${money(gst)}`],
+    ['Estimated value',       `₹${money(revenue)}`],
+    ['Challans',      state.invoices.length],
+    ['Recorded GST', `₹${money(gst)}`],
     ['Low Stock',     low.length],
   ].map(([label, value]) => `<div class="stat"><span>${label}</span><strong>${value}</strong></div>`).join('');
 
   $('recent-invoices').innerHTML = listOrEmpty(state.invoices.slice(0, 6).map((inv) => {
-    const customer = state.customers.find((c) => c.id === inv.customer_id);
+    const customer = inv.customer_snapshot || state.customers.find((c) => c.id === inv.customer_id);
     return `<div class="list-item"><div><strong>${esc(inv.invoice_no)}</strong><span>${esc(customer?.name || 'Walk-in')} · ${esc(inv.invoice_date)}</span></div><strong>₹${money(inv.total)}</strong></div>`;
   }));
 
@@ -584,12 +591,18 @@ function populateVariantSelect(selectId, productId, includeBase = true) {
   const el = $(selectId);
   if (!el) return;
   const vars = variantsFor(productId);
-  const base = includeBase ? '<option value="">Base product</option>' : '<option value="">Select variant</option>';
+  const base = !vars.length ? '<option value="">Base product</option>' : '<option value="">Select variant</option>';
   el.innerHTML = base + vars.map((v) => `<option value="${v.id}">${esc(v.name)} · Stock ${Number(v.stock_qty || 0)}</option>`).join('');
 }
 
 function populateStockVariants() { populateVariantSelect('stock-variant', $('stock-product')?.value, true); }
-function populateBillVariants()  { populateVariantSelect('bill-variant',  $('bill-product')?.value,  true); }
+function populateBillVariants()  { populateVariantSelect('bill-variant',  $('bill-product')?.value,  true); showPrice(); }
+
+function showPrice() {
+  const product = state.products.find(p => p.id === $('bill-product').value);
+  const variant = state.variants.find(v => v.id === $('bill-variant').value);
+  $('bill-unit-price').value = Number(variant?.selling_price || product?.selling_price || 0).toFixed(2);
+}
 
 function openProductDialog() {
   $('product-dialog-title').textContent = 'Add Product';
@@ -709,7 +722,8 @@ async function receiveStock() {
   const productId = $('stock-product').value;
   const variantId = $('stock-variant').value || null;
   const quantity  = Number($('stock-qty').value || 0);
-  if (!productId || quantity <= 0) return toast('Select product and enter quantity');
+  if (variantsFor(productId).length && !variantId) return toast('Select a variant');
+  if (!productId || !Number.isInteger(quantity) || quantity <= 0) return toast('Select product and enter quantity');
   setBusy(true);
   try {
     const { error } = await state.client.rpc('receive_stock', {
@@ -742,12 +756,13 @@ function stockItemLabel(product, variant) {
 }
 
 function renderStock() {
+  $('reset-stock').hidden = state.role !== 'owner';
   $('stock-history').innerHTML = listOrEmpty(state.stockMovements.map((m) => {
     const product = state.products.find((p) => p.id === m.product_id);
     const variant = state.variants.find((v) => v.id === m.variant_id);
     const label   = stockItemLabel(product, variant);
     const pillClass = m.movement_type === 'sale' ? 'amber' : 'green';
-    const pillSign  = m.movement_type === 'sale' ? '−' : '+';
+    const pillSign  = (m.movement_type === 'sale' || (m.movement_type === 'adjustment' && m.source === 'Reset')) ? '−' : '+';
     return `<div class="list-item">
       <div>
         <strong>${esc(label)}</strong>
@@ -756,7 +771,7 @@ function renderStock() {
       </div>
       <div style="display:flex;align-items:center;gap:0.5rem">
         <span class="pill ${pillClass}">${pillSign}${Number(m.quantity || 0)}</span>
-        ${m.movement_type !== 'sale' ? `<button class="text-btn" style="font-size:0.82em" onclick="editStockDialog('${m.id}')">Edit</button>` : ''}
+        ${m.movement_type === 'receive' && m.affects_stock !== false ? `<button class="text-btn" style="font-size:0.82em" onclick="editStockDialog('${m.id}')">Edit</button>` : ''}
       </div>
     </div>`;
   }));
@@ -783,12 +798,12 @@ window.saveStockEdits = async function() {
   if (!id || qty <= 0) return toast('Quantity must be greater than zero');
   setBusy(true);
   try {
-    const { error } = await state.client.from('stock_movements').update({
+    const { error } = await state.client.rpc('correct_receipt', {entry_id:id, changes:{
       quantity:      qty,
       source:        $('edit-stock-source').value.trim() || null,
       received_date: $('edit-stock-date').value || today(),
       notes:         $('edit-stock-notes').value.trim() || null,
-    }).eq('id', id);
+    }});
     if (error) throw error;
     $('stock-edit-dialog').close();
     await refresh();
@@ -803,10 +818,10 @@ window.saveStockEdits = async function() {
 window.deleteStockMovement = async function() {
   const id = $('edit-stock-id').value;
   if (!id) return;
-  if (!confirm('Delete this stock entry? The actual stock count will not change automatically.')) return;
+  if (!confirm('Delete this receipt and subtract its quantity from available stock?')) return;
   setBusy(true);
   try {
-    const { error } = await state.client.from('stock_movements').delete().eq('id', id);
+    const { error } = await state.client.rpc('correct_receipt', {entry_id:id,changes:null});
     if (error) throw error;
     $('stock-edit-dialog').close();
     await refresh();
@@ -821,9 +836,10 @@ window.deleteStockMovement = async function() {
 // ── Billing ───────────────────────────────────────────────────────────────────
 function renderBilling() {
   populateProductSelects();
+  const previous = $('bill-customer').value;
   $('bill-customer').innerHTML = '<option value="">Walk-in / manual entry</option>' +
     state.customers.map((c) => `<option value="${c.id}">${esc(c.name)} · ${esc(c.phone || '')}</option>`).join('');
-  $('invoice-number').textContent = 'Next invoice will be assigned on save';
+  $('bill-customer').value = previous;
   onCustomerChange(); // set initial state of manual fields
   renderBillLines();
 }
@@ -839,13 +855,6 @@ function onCustomerChange() {
   } else {
     // Saved customer selected — hide manual box, show their info in preview
     manualBox.style.display = 'none';
-    const c = state.customers.find((cu) => cu.id === customerId);
-    if (c) {
-      $('manual-cust-name').value    = c.name    || '';
-      $('manual-cust-phone').value   = c.phone   || '';
-      $('manual-cust-address').value = c.address || '';
-      $('manual-cust-gstin').value   = c.gstin   || '';
-    }
   }
   renderBillLines(); // refresh preview with customer info
 }
@@ -855,7 +864,8 @@ function addBillLine() {
   if (!product) return toast('Select a product');
   const variant   = state.variants.find((v) => v.id === $('bill-variant').value);
   const qty       = Number($('bill-qty').value || 0);
-  if (qty <= 0) return toast('Enter quantity');
+  if (variantsFor(product.id).length && !variant) return toast('Select a variant');
+  if (!Number.isInteger(qty) || qty <= 0) return toast('Enter quantity');
   const available = variant ? Number(variant.stock_qty || 0) : Number(product.stock_qty || 0);
   if (qty > available) return toast(`Only ${available} in stock`);
   const price = Number(variant?.selling_price || product.selling_price || 0);
@@ -863,6 +873,7 @@ function addBillLine() {
     line.product_id === product.id && (line.variant_id || '') === (variant?.id || '')
   );
   if (existing) {
+    if (existing.quantity + qty > available) return toast('Only ' + available + ' in stock');
     existing.quantity += qty;
   } else {
     state.billLines.push({
@@ -884,7 +895,7 @@ function renderBillLines() {
   const isChallan = $('bill-type').value === 'challan';
   $('bill-lines').innerHTML = state.billLines.map((line, idx) => {
     const base = line.quantity * line.unit_price;
-    const tax  = isChallan ? 0 : base * line.gst_rate / 100;
+    const tax  = isChallan ? 0 : Math.round(base * line.gst_rate) / 100;
     subtotal += base; gst += tax;
     return `<tr>
       <td>${esc(line.name)}</td>
@@ -903,19 +914,10 @@ function renderBillLines() {
             title="Unit price">
         </div>
       </td>
-      <td>
-        <div style="display:flex;align-items:center;gap:2px">
-          <input type="number" min="0" max="28" step="0.01" value="${line.gst_rate}"
-            style="width:52px;padding:0.2rem 0.4rem;border:1px solid #e2e8f0;border-radius:4px;text-align:center"
-            onchange="updateBillGst(${idx}, this.value)"
-            title="GST %">
-          <span style="color:#64748b;font-size:0.85em">%</span>
-        </div>
-      </td>
       <td style="text-align:right;font-weight:500">₹${money(base + tax)}</td>
       <td><button class="text-btn" style="color:#ef4444" onclick="removeBillLine(${idx})">✕</button></td>
     </tr>`;
-  }).join('') || emptyRow(6, 'No items added');
+  }).join('') || emptyRow(5, 'No items added');
   renderInvoicePreview(subtotal, gst);
 }
 
@@ -926,6 +928,10 @@ window.updateBillQty = function(idx, val) {
   const product = state.products.find((p) => p.id === line.product_id);
   const variant = state.variants.find((v) => v.id === line.variant_id);
   const available = variant ? Number(variant.stock_qty || 0) : Number(product?.stock_qty || 0);
+  if (!Number.isInteger(qty)) {
+    renderBillLines();
+    return toast('Use a whole quantity');
+  }
   if (qty > available) {
     toast(`Only ${available} in stock — quantity reset`);
     renderBillLines(); // reset the input visually
@@ -936,7 +942,7 @@ window.updateBillQty = function(idx, val) {
 };
 
 window.updateBillPrice = function(idx, val) {
-  state.billLines[idx].unit_price = Math.max(0, Number(val) || 0);
+  state.billLines[idx].unit_price = Math.max(0, Number(Number(val).toFixed(2)) || 0);
   renderBillLines();
 };
 
@@ -953,62 +959,31 @@ window.removeBillLine = function (index) {
 
 async function saveInvoice() {
   if (!state.billLines.length) return toast('Add at least one item');
+  if (state.billLines.some(l=> !Number.isInteger(l.quantity) || l.quantity < 1)) return toast('Use a whole quantity');
+  const button = $('save-invoice-btn');
+  if (button.disabled) return;
+  button.disabled = true;
   setBusy(true);
   try {
-    const { error } = await state.client.rpc('create_invoice', {
-      p_customer_id:  $('bill-customer').value || null,
-      p_invoice_date: $('bill-date').value || today(),
-      p_invoice_type: $('bill-type').value,
-      p_payment_mode: $('bill-payment').value,
-      p_items: state.billLines.map((line) => ({
-        product_id: line.product_id,
-        variant_id: line.variant_id,
-        quantity:   line.quantity,
-        unit_price: line.unit_price,
-      })),
+    const {data:id,error} = await state.client.rpc('save_challan', {
+      customer: $('bill-customer').value || null, issued: $('bill-date').value || today(),
+      payment: $('bill-payment').value,
+      details: {customer:getCustomerInfo(), notes:$('bill-notes').value.trim()},
+      items:state.billLines.map(({product_id,variant_id,quantity,unit_price}) =>
+        ({product_id,variant_id,quantity,unit_price}))
     });
     if (error) throw error;
-    // Grab preview HTML before clearing billLines
-    const printableHTML = $('printable-invoice')?.innerHTML || '';
     state.billLines = [];
-    await refresh();
+    $('bill-customer').value = '';
+    $('bill-notes').value = '';
+    document.querySelectorAll('#manual-customer-box input').forEach(input => input.value = '');
+    renderBilling();
+    if (!await refresh()) return toast('Challan saved. Reload to see it.');
+    $('invoice-search').value = '';
     navigate('invoices');
-    toast('Invoice saved');
-    // Offer print after a short delay so toast is visible
-    if (printableHTML) {
-      setTimeout(() => {
-        if (confirm('Invoice saved! Print it now?')) {
-          const biz = state.business || {};
-          const win = window.open('', '_blank', 'width=800,height=700');
-          win.document.write(`<!DOCTYPE html><html><head>
-            <title>Invoice</title>
-            <style>
-              body { font-family: Arial, sans-serif; font-size: 13px; padding: 2rem; color: #111; }
-              h2 { margin: 0 0 0.25rem; } p { margin: 0.15rem 0; }
-              table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
-              th, td { padding: 0.5rem 0.6rem; border: 1px solid #ddd; text-align: left; }
-              th { background: #f5f5f5; font-weight: 600; }
-              .money { text-align: right; }
-              .invoice-head { display: flex; justify-content: space-between; border-bottom: 2px solid #333; padding-bottom: 1rem; margin-bottom: 1rem; }
-              .customer-block { background: #f9f9f9; border: 1px solid #ddd; border-radius: 4px; padding: 0.75rem 1rem; margin-bottom: 1rem; }
-              .customer-block h4 { margin: 0 0 0.4rem; font-size: 0.85em; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
-              .invoice-total { text-align: right; margin-top: 0.5rem; }
-              .invoice-total p, .invoice-total strong { display: flex; justify-content: flex-end; gap: 2rem; margin: 0.2rem 0; }
-              .invoice-total strong { font-size: 1.1em; border-top: 1px solid #333; padding-top: 0.4rem; margin-top: 0.4rem; }
-              .preview-toolbar { display: none; }
-            </style>
-          </head><body>${printableHTML}</body></html>`);
-          win.document.close();
-          win.focus();
-          setTimeout(() => win.print(), 400);
-        }
-      }, 500);
-    }
-  } catch (err) {
-    toast(err.message || err?.details || 'Could not save invoice');
-  } finally {
-    setBusy(false);
-  }
+    viewInvoice(id);
+  } catch(err) { toast(err.message || 'Could not save challan'); }
+  finally { button.disabled = false; setBusy(false); }
 }
 
 function getCustomerInfo() {
@@ -1026,10 +1001,11 @@ function getCustomerInfo() {
 }
 
 function printInvoicePreview() {
-  const previewEl = $('invoice-preview');
+  const previewEl = $('printable-invoice');
   const win = window.open('', '_blank', 'width=800,height=700');
+  if (!win) return toast('Allow pop-ups to print');
   win.document.write(`<!DOCTYPE html><html><head>
-    <title>Invoice</title>
+    <title>Delivery Challan</title>
     <style>
       body { font-family: Arial, sans-serif; font-size: 13px; padding: 2rem; color: #111; }
       h2 { margin: 0 0 0.25rem; }
@@ -1072,7 +1048,7 @@ function renderInvoicePreview(subtotal = 0, gst = 0) {
   const qrHTML = buildQrHTML(qrUrl);
 
   // Customer block (only if we have at least a name)
-  const custHTML = customer.name ? `
+  const custHTML = Object.values(customer).some(Boolean) ? `
     <div class="customer-block">
       <h4>Bill To</h4>
       <strong>${esc(customer.name)}</strong>
@@ -1096,19 +1072,20 @@ function renderInvoicePreview(subtotal = 0, gst = 0) {
           ${qrHTML}
         </div>
         <div style="text-align:right">
-          <h2>${$('bill-type').selectedOptions[0]?.textContent || 'Invoice'}</h2>
+          <h2>Delivery Challan</h2>
           <p>Date: ${esc($('bill-date').value || today())}</p>
           <p>Payment: ${esc($('bill-payment').value)}</p>
         </div>
       </div>
       ${custHTML}
+      <p>${esc($('bill-notes').value)}</p>
       <table>
         <thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>GST</th><th class="money">Amount</th></tr></thead>
         <tbody>${state.billLines.map((line) => {
           const base = line.quantity * line.unit_price;
-          const tax  = isChallan ? 0 : base * line.gst_rate / 100;
+          const tax  = isChallan ? 0 : Math.round(base * line.gst_rate) / 100;
           return `<tr><td>${esc(line.name)}</td><td>${line.quantity}</td><td>₹${money(line.unit_price)}</td><td>${isChallan ? '—' : line.gst_rate + '%'}</td><td class="money">₹${money(base + tax)}</td></tr>`;
-        }).join('') || emptyRow(5, 'Add items to see the invoice preview')}</tbody>
+        }).join('') || emptyRow(5, 'Add items to see the challan preview')}</tbody>
       </table>
       <div class="invoice-total"><div>
         <p><span>Subtotal</span><span>₹${money(subtotal)}</span></p>
@@ -1123,11 +1100,11 @@ function renderInvoices() {
   const q = $('invoice-search').value.toLowerCase();
   const rows = state.invoices
     .filter((inv) => {
-      const customer = state.customers.find((c) => c.id === inv.customer_id);
+      const customer = inv.customer_snapshot || state.customers.find((c) => c.id === inv.customer_id);
       return !q || [inv.invoice_no, customer?.name].join(' ').toLowerCase().includes(q);
     })
     .map((inv) => {
-      const customer = state.customers.find((c) => c.id === inv.customer_id);
+      const customer = inv.customer_snapshot || state.customers.find((c) => c.id === inv.customer_id);
       const count    = state.invoiceItems.filter((i) => i.invoice_id === inv.id).length;
       return `<tr>
         <td><strong>${esc(inv.invoice_no)}</strong></td>
@@ -1142,7 +1119,7 @@ function renderInvoices() {
         </td>
       </tr>`;
     });
-  $('invoices-table').innerHTML = rows.join('') || emptyRow(7, 'No invoices yet');
+  $('invoices-table').innerHTML = rows.join('') || emptyRow(7, 'No challans yet');
 }
 
 // ── Invoice view (print-ready modal) ─────────────────────────────────────────
@@ -1150,13 +1127,13 @@ window.viewInvoice = function(invoiceId) {
   const inv      = state.invoices.find((i) => i.id === invoiceId);
   if (!inv) return;
   const items    = state.invoiceItems.filter((i) => i.invoice_id === invoiceId);
-  const customer = state.customers.find((c) => c.id === inv.customer_id);
+  const customer = inv.customer_snapshot || state.customers.find((c) => c.id === inv.customer_id);
   const business = state.business || {};
-  const isChallan = inv.invoice_type === 'challan';
+  const isChallan = Number(inv.gst_total || 0) === 0;
   const qrUrl    = state.business?.payment_qr_url || null;
   const qrHTML   = buildQrHTML(qrUrl);
 
-  const custHTML = customer ? `
+  const custHTML = customer && Object.values(customer).some(Boolean) ? `
     <div class="customer-block">
       <h4>Bill To</h4>
       <strong>${esc(customer.name)}</strong>
@@ -1176,7 +1153,7 @@ window.viewInvoice = function(invoiceId) {
     const displayName = savedVar ? `${savedName}${size} — ${savedVar}` : `${savedName}${size}`;
     const gstRate    = Number(item.gst_rate ?? product?.gst_rate ?? 0);
     const base       = Number(item.quantity) * Number(item.unit_price);
-    const tax        = isChallan ? 0 : base * gstRate / 100;
+    const tax        = Number(item.line_gst ?? 0);
     subtotal  += base;
     gstTotal  += tax;
     return `<tr>
@@ -1200,7 +1177,7 @@ window.viewInvoice = function(invoiceId) {
         ${business.gstin   ? `<p>GSTIN: ${esc(business.gstin)}</p>` : ''}
       </div>
       <div style="text-align:right">
-        <h2>${esc(inv.invoice_type?.replace('_', ' ').toUpperCase() || 'INVOICE')}</h2>
+        <h2>Delivery Challan</h2>
         <p><strong>${esc(inv.invoice_no)}</strong></p>
         <p>Date: ${esc(inv.invoice_date)}</p>
         <p>Payment: ${esc(inv.payment_mode || '')}</p>
@@ -1216,6 +1193,7 @@ window.viewInvoice = function(invoiceId) {
       ${!isChallan ? `<p><span>GST</span><span>₹${money(gstTotal)}</span></p>` : ''}
       <strong><span>Total</span><span>₹${money(total)}</span></strong>
     </div></div>
+    ${inv.printed_note ? `<p style="white-space:pre-wrap">${esc(inv.printed_note)}</p>` : ''}
     ${qrHTML}`;
 
   $('inv-modal-body').innerHTML = html;
@@ -1228,6 +1206,7 @@ window.printViewedInvoice = function() {
   const body     = $('inv-modal-body').innerHTML;
   const business = state.business || {};
   const win = window.open('', '_blank', 'width=820,height=750');
+  if (!win) return toast('Allow pop-ups to print');
   win.document.write(buildPrintHTML(body));
   win.document.close();
   win.focus();
@@ -1235,7 +1214,7 @@ window.printViewedInvoice = function() {
 };
 
 function buildPrintHTML(bodyHTML) {
-  return `<!DOCTYPE html><html><head><title>Invoice</title><style>
+  return `<!DOCTYPE html><html><head><title>Delivery Challan</title><style>
     body{font-family:Arial,sans-serif;font-size:13px;padding:2rem;color:#111}
     h2{margin:0 0 .25rem}p{margin:.15rem 0}
     table{width:100%;border-collapse:collapse;margin:1rem 0}
@@ -1289,10 +1268,15 @@ window.editInvoiceDialog = function(invoiceId) {
       };
     });
 
-  $('edit-inv-id').value      = invoiceId;
+  const customer = inv.customer_snapshot || state.customers.find(c => c.id === inv.customer_id) || {};
+  for (const key of ['name','phone','address','gstin']) $('edit-'+key).value = customer[key] || '';
+  $('edit-printed').value = inv.printed_note || '';
+  $('edit-inv-id').dataset.version = inv.updated_at || '';
+  $('edit-inv-id').value = invoiceId;
   $('edit-inv-date').value    = inv.invoice_date || today();
   $('edit-inv-payment').value = inv.payment_mode || 'Cash';
-  $('edit-inv-type').value    = inv.invoice_type || 'tax_invoice';
+  $('edit-heading').textContent = 'Edit ' + inv.invoice_no + (inv.affects_stock === false ? ' · Stock unchanged' : '');
+  $('edit-inv-type').replaceChildren(new Option(inv.invoice_type === 'challan' ? 'Delivery Challan' : 'Delivery Challan · existing GST', inv.invoice_type || 'challan'));
   $('edit-inv-notes').value   = inv.notes || '';
 
   // Populate add-item dropdowns
@@ -1313,7 +1297,7 @@ function renderEditLines() {
   let subtotal = 0, gst = 0;
   $('edit-inv-lines').innerHTML = editLines.map((line, idx) => {
     const base = line.quantity * line.unit_price;
-    const tax  = isChallan ? 0 : base * line.gst_rate / 100;
+    const tax  = isChallan ? 0 : Math.round(base * line.gst_rate) / 100;
     subtotal += base; gst += tax;
     return `<tr>
       <td>${esc(line.name)}</td>
@@ -1337,7 +1321,7 @@ window.updateEditLineQty = function(idx, val) {
   renderEditLines();
 };
 window.updateEditLinePrice = function(idx, val) {
-  editLines[idx].unit_price = Math.max(0, Number(val) || 0);
+  editLines[idx].unit_price = Math.max(0, Number(Number(val).toFixed(2)) || 0);
   renderEditLines();
 };
 window.removeEditLine = function(idx) {
@@ -1349,7 +1333,7 @@ window.removeEditLine = function(idx) {
 window.onEditInvProductChange = function() {
   const productId = $('edit-inv-product').value;
   const vars = state.variants.filter((v) => v.product_id === productId);
-  $('edit-inv-variant').innerHTML = '<option value="">Base product</option>' +
+  $('edit-inv-variant').innerHTML = (vars.length ? '<option value="">Select variant</option>' : '<option value="">Base product</option>') +
     vars.map((v) => `<option value="${v.id}">${esc(v.name)} · Stock ${v.stock_qty}</option>`).join('');
 };
 
@@ -1357,7 +1341,9 @@ window.addEditInvLine = function() {
   const product = state.products.find((p) => p.id === $('edit-inv-product').value);
   if (!product) return toast('Select a product to add');
   const variant = state.variants.find((v) => v.id === $('edit-inv-variant').value);
-  const qty     = Math.max(1, Number($('edit-inv-qty').value) || 1);
+  if (variantsFor(product.id).length && !variant) return toast('Select a variant');
+  const qty = Number($('edit-inv-qty').value);
+  if (!Number.isInteger(qty) || qty < 1) return toast('Enter a whole quantity');
   const price   = Number(variant?.selling_price || product.selling_price || 0);
   const size    = product.size ? ` (Size ${product.size})` : '';
   const label   = variant
@@ -1387,7 +1373,11 @@ window.addEditInvLine = function() {
 
 window.saveInvoiceEdits = async function() {
   const id = $('edit-inv-id').value;
-  if (!id || !editLines.length) return toast('Invoice must have at least one item');
+  const button = document.querySelector('#invoice-edit-dialog .btn.primary');
+  if (button.disabled) return;
+  if (!$('edit-inv-date').value || editLines.some(l => !Number.isInteger(l.quantity))) return toast('Check date and quantities');
+  if (!id || !editLines.length) return toast('Challan must have at least one item');
+  button.disabled = true;
   setBusy(true);
   try {
     // Single atomic RPC call: replaces the old client-side
@@ -1396,27 +1386,32 @@ window.saveInvoiceEdits = async function() {
     // and header out of sync, and which also updated invoice_items with a
     // raw auth user id instead of the effective owner id (broken for
     // employee logins). See update_invoice() in supabase-schema.sql.
-    const { error } = await state.client.rpc('update_invoice', {
+    const { error } = await state.client.rpc('edit_challan', {
       p_invoice_id:   id,
       p_invoice_date: $('edit-inv-date').value,
-      p_invoice_type: $('edit-inv-type').value,
+      p_version: $('edit-inv-id').dataset.version || null,
+      p_details: {
+        notes: $('edit-printed').value.trim(),
+        customer: Object.fromEntries(['name','phone','address','gstin'].map(key => [key,$('edit-'+key).value.trim()]))
+      },
       p_payment_mode: $('edit-inv-payment').value,
       p_notes:        $('edit-inv-notes').value.trim() || null,
       p_items: editLines.map((line) => ({
         product_id: line.product_id,
         variant_id: line.variant_id || null,
         quantity:   line.quantity,
-        unit_price: line.unit_price,
+        unit_price: line.unit_price, gst_rate: line.gst_rate,
       })),
     });
     if (error) throw error;
 
     $('invoice-edit-dialog').close();
-    await refresh();
-    toast('Invoice updated');
+    if (!await refresh()) return toast('Changes saved. Reload to see them.');
+    viewInvoice(id);
   } catch (err) {
-    toast(err.message || 'Could not update invoice');
+    toast(err.message || 'Could not update challan');
   } finally {
+    button.disabled = false;
     setBusy(false);
   }
 };
@@ -1444,16 +1439,16 @@ window.deleteProduct = async function(productId) {
 window.deleteInvoice = async function() {
   const id = $('edit-inv-id').value;
   if (!id) return;
-  if (!confirm('Delete this invoice? Stock will be restored. This cannot be undone.')) return;
+  if (!confirm('Delete this challan? Only stock issued since the last reset will be restored. This cannot be undone.')) return;
   setBusy(true);
   try {
     const { error } = await state.client.rpc('delete_invoice_and_restore_stock', { p_invoice_id: id });
     if (error) throw error;
     $('invoice-edit-dialog').close();
     await refresh();
-    toast('Invoice deleted (stock restored)');
+    toast('Challan deleted');
   } catch (err) {
-    toast(err.message || 'Could not delete invoice');
+    toast(err.message || 'Could not delete challan');
   } finally {
     setBusy(false);
   }
@@ -1570,16 +1565,16 @@ function renderReport() {
   const gst     = invoices.reduce((s, inv) => s + Number(inv.gst_total || 0), 0);
   $('report-preview').innerHTML = `
     <div class="stats-grid">
-      <div class="stat"><span>Total sales</span><strong>₹${money(revenue)}</strong></div>
+      <div class="stat"><span>Estimated value</span><strong>₹${money(revenue)}</strong></div>
       <div class="stat"><span>GST</span><strong>₹${money(gst)}</strong></div>
-      <div class="stat"><span>Invoices</span><strong>${invoices.length}</strong></div>
+      <div class="stat"><span>Challans</span><strong>${invoices.length}</strong></div>
       <div class="stat"><span>Average bill</span><strong>₹${money(invoices.length ? revenue / invoices.length : 0)}</strong></div>
     </div>
     <table>
-      <thead><tr><th>Invoice</th><th>Date</th><th>Type</th><th class="money">GST</th><th class="money">Total</th></tr></thead>
+      <thead><tr><th>Challan</th><th>Date</th><th>Type</th><th class="money">GST</th><th class="money">Total</th></tr></thead>
       <tbody>${invoices.map((inv) =>
-        `<tr><td>${esc(inv.invoice_no)}</td><td>${esc(inv.invoice_date)}</td><td>${esc(inv.invoice_type)}</td><td class="money">₹${money(inv.gst_total)}</td><td class="money">₹${money(inv.total)}</td></tr>`
-      ).join('') || emptyRow(5, 'No invoices in this period')}</tbody>
+        `<tr><td>${esc(inv.invoice_no)}</td><td>${esc(inv.invoice_date)}</td><td>Delivery Challan</td><td class="money">₹${money(inv.gst_total)}</td><td class="money">₹${money(inv.total)}</td></tr>`
+      ).join('') || emptyRow(5, 'No challans in this period')}</tbody>
     </table>`;
 }
 
