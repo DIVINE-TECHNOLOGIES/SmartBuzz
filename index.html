@@ -351,7 +351,7 @@
       font-weight: 500;
     }
 
-    /* Invoice info grid */
+    /* Challan info grid */
     .invoice-info-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -461,7 +461,7 @@
       align-self: flex-end;
     }
 
-    /* Invoice items table */
+    /* Challan items table */
     .invoice-items-table-wrap {
       border: 1px solid #e5e7eb;
       border-radius: 8px;
@@ -552,7 +552,7 @@
       padding-bottom: 8rem;
     }
 
-    /* Invoice header */
+    /* Challan header */
     .invoice-header {
       display: flex;
       justify-content: space-between;
@@ -621,7 +621,7 @@
       font-size: 0.9em;
     }
 
-    /* Invoice items table */
+    /* Challan items table */
     .invoice-items-table {
       width: 100%;
       border-collapse: collapse;
@@ -653,7 +653,7 @@
       text-align: right;
     }
 
-    /* Invoice totals */
+    /* Challan totals */
     .invoice-totals {
       display: flex;
       justify-content: flex-end;
@@ -803,6 +803,7 @@
       font-size: 0.9em;
     }
   </style>
+<link rel="stylesheet" href="layout.css">
 </head>
 <body>
   <div id="boot-loader" class="boot-loader">
@@ -864,7 +865,7 @@
         <button data-page="products">Products</button>
         <button data-page="stock">Add Stock</button>
         <button data-page="billing">Billing</button>
-        <button data-page="invoices">Invoices</button>
+        <button data-page="invoices">Challans</button>
         <button data-page="customers">Customers</button>
         <button data-page="reports">Reports</button>
         <button data-page="settings">Business Setup</button>
@@ -908,7 +909,7 @@
           <div class="layout-2">
             <div class="panel">
               <div class="panel-head">
-                <h3>Recent Invoices</h3>
+                <h3>Recent Challans</h3>
                 <button class="text-btn" data-page-link="invoices">View all</button>
               </div>
               <div id="recent-invoices"></div>
@@ -961,7 +962,7 @@
         <section id="page-stock" class="page">
           <div class="layout-2">
               <div class="panel">
-              <h3>Add Stock</h3>
+              <div class="stock-heading"><h3>Add Stock</h3><button id="reset-stock" class="btn ghost" hidden>Reset stock</button></div>
               <div class="form-grid">
                 <label>
                   Find product (type)
@@ -990,15 +991,15 @@
             <!-- LEFT PANEL: FORM -->
             <div class="billing-form-panel">
               
-              <!-- Invoice Info -->
+              <!-- Challan Info -->
               <div>
                 <div class="billing-section-header">
-                  <h3>Invoice Details</h3>
+                  <h3>Challan Details</h3>
                   <span class="badge" id="invoice-status">Draft</span>
                 </div>
                 <div class="invoice-info-grid">
                   <label>
-                    Invoice No.
+                    Challan No.
                     <input type="text" id="invoice-number" value="Draft" readonly>
                   </label>
                   <label>
@@ -1012,13 +1013,8 @@
                     </select>
                   </label>
                   <label>
-                    Invoice Type
-                    <select id="bill-type" onchange="renderBillLines()">
-                      <option value="challan">Delivery Challan</option>
-                      <option value="proforma">Proforma</option>
-                      <option value="retail">Retail Invoice</option>
-                      <option value="tax_invoice">Performa Invoice</option>
-                    </select>
+                    Challan Type
+                    <select id="bill-type" disabled><option value="challan">Delivery Challan</option></select>
                   </label>
                 </div>
               </div>
@@ -1076,21 +1072,21 @@
                 </div>
               </div>
 
-              <!-- Invoice Items Table -->
+              <!-- Challan Items Table -->
               <div>
                 <div class="billing-section-header">
-                  <h3>Invoice Items</h3>
+                  <h3>Challan Items</h3>
                 </div>
                 <div class="invoice-items-table-wrap">
                   <table>
                     <thead>
                       <tr>
-                        <th>#</th>
+
                         <th>Item</th>
-                        <th>HSN</th>
+
                         <th class="text-center">Qty</th>
                         <th class="text-right">Price (₹)</th>
-                        <th class="text-center">GST %</th>
+
                         <th class="text-right">Total (₹)</th>
                         <th style="width: 40px;"></th>
                       </tr>
@@ -1103,15 +1099,15 @@
               <!-- Notes -->
               <div>
                 <label style="display: flex; flex-direction: column; gap: 0.4rem;">
-                  <span style="font-weight: 500; font-size: 0.9em; color: #374151;">Notes (optional)</span>
+                  <span style="font-weight: 500; font-size: 0.9em; color: #374151;">Printed notes (optional)</span>
                   <textarea id="bill-notes" placeholder="Thank you for your business!" style="padding: 0.6rem 0.75rem; border: 1px solid #d1d5db; border-radius: 6px; font-size: 0.9em; min-height: 80px;"></textarea>
                 </label>
               </div>
 
               <!-- Actions -->
               <div class="billing-actions">
-                <button class="btn ghost" onclick="state.billLines = []; renderBillLines(); toast('Invoice cleared')">Clear</button>
-                <button id="save-invoice-btn" class="btn primary">Save Invoice</button>
+                <button class="btn ghost" onclick="state.billLines = []; renderBillLines(); toast('Challan cleared')">Clear</button>
+                <button id="save-invoice-btn" class="btn primary">Save Challan</button>
               </div>
 
             </div>
@@ -1132,8 +1128,8 @@
         <section id="page-invoices" class="page">
           <div class="panel">
             <div class="panel-head wrap">
-              <div><h3>Invoices</h3><p>All saved billing transactions.</p></div>
-              <input id="invoice-search" class="search" placeholder="Search invoice/customer">
+              <div><h3>Challans</h3><p>All saved billing transactions.</p></div>
+              <input id="invoice-search" class="search" placeholder="Search challan/customer">
             </div>
             <div class="table-wrap">
               <table>
@@ -1169,7 +1165,7 @@
         <section id="page-reports" class="page">
           <div class="panel">
             <div class="panel-head wrap">
-              <div><h3>Sales Report</h3><p>Filter and print a clean summary for accounts.</p></div>
+              <div><h3>Challan Report</h3><p>Review estimated values by date.</p></div>
               <button id="print-report-btn" class="btn ghost">Print / Save PDF</button>
             </div>
             <div class="report-filters">
@@ -1198,7 +1194,7 @@
               <!-- QR Code Upload -->
               <div style="margin-top:1.5rem;padding-top:1.25rem;border-top:1px solid #e5e7eb;">
                 <h4 style="margin:0 0 0.6rem;font-size:0.9em;font-weight:600;color:#374151;">Payment QR Code</h4>
-                <p class="hint" style="margin:0 0 0.75rem;">Upload your UPI / payment QR code. It will appear on printed invoices.</p>
+                <p class="hint" style="margin:0 0 0.75rem;">Upload your UPI / payment QR code. It will appear on printed challans.</p>
                 <div style="display:flex;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
                   <!-- Preview box -->
                   <div id="qr-upload-zone" style="width:130px;height:130px;border:2px dashed #cbd5e1;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;overflow:hidden;position:relative;">
@@ -1466,7 +1462,7 @@
   <dialog id="invoice-view-dialog" class="dialog">
     <div class="dialog-card" style="max-width:680px;width:90vw;">
       <div class="panel-head">
-        <h3>Invoice</h3>
+        <h3>Challan</h3>
         <div style="display:flex;gap:0.5rem;align-items:center;">
           <button class="btn ghost small" onclick="printViewedInvoice()">🖨 Print</button>
           <button class="icon-btn" onclick="document.getElementById('invoice-view-dialog').close()">✕</button>
@@ -1481,28 +1477,28 @@
   <dialog id="invoice-edit-dialog" class="dialog">
     <div class="dialog-card" style="max-width:700px;width:92vw;">
       <div class="panel-head">
-        <h3>Edit Invoice</h3>
+        <h3 id="edit-heading">Edit Challan</h3>
         <button class="icon-btn" onclick="document.getElementById('invoice-edit-dialog').close()">✕</button>
       </div>
       <input type="hidden" id="edit-inv-id">
 
       <!-- Header fields -->
       <div class="form-grid" style="margin-bottom:1rem;">
-        <label>Invoice Date<input id="edit-inv-date" type="date"></label>
+        <label>Challan Date<input id="edit-inv-date" type="date"></label>
         <label>Payment Mode
           <select id="edit-inv-payment">
             <option>Cash</option><option>UPI</option><option>Card</option><option>Credit</option>
           </select>
         </label>
-        <label>Invoice Type
-          <select id="edit-inv-type" onchange="renderEditLines()">
-            <option value="tax_invoice">Performa Invoice</option>
-            <option value="retail">Retail Invoice</option>
-            <option value="proforma">Proforma</option>
-            <option value="challan">Delivery Challan</option>
-          </select>
+        <label>Challan Type
+          <select id="edit-inv-type" disabled></select>
         </label>
-        <label class="wide">Notes<input id="edit-inv-notes" placeholder="Internal note (optional)"></label>
+        <label>Customer name<input id="edit-name"></label>
+        <label>Phone<input id="edit-phone"></label>
+        <label>GSTIN<input id="edit-gstin"></label>
+        <label class="wide">Address<input id="edit-address"></label>
+        <label class="wide">Printed note<textarea id="edit-printed"></textarea></label>
+        <label class="wide">Internal note<input id="edit-inv-notes" placeholder="Only visible in this editor"></label>
       </div>
 
       <!-- Line items table -->
@@ -1551,7 +1547,7 @@
 
       <!-- Action buttons -->
       <div class="action-row">
-        <button class="btn ghost" style="color:#ef4444;border-color:#fca5a5;" onclick="deleteInvoice()">Delete Invoice</button>
+        <button class="btn ghost" style="color:#ef4444;border-color:#fca5a5;" onclick="deleteInvoice()">Delete Challan</button>
         <div style="display:flex;gap:0.5rem;">
           <button class="btn ghost" onclick="document.getElementById('invoice-edit-dialog').close()">Cancel</button>
           <button class="btn primary" onclick="saveInvoiceEdits()">Save Changes</button>
