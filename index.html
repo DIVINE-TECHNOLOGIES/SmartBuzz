@@ -1431,6 +1431,25 @@ button:disabled {opacity:.6;cursor:wait}
 .delivery-row input {width:86px}
 #delivery-lines {margin-bottom:16px}
 #page-stock select {width:100%;min-width:0}
+</style><style>
+#catalog-controls{padding:14px;background:#f2f7f7;border-radius:12px;display:grid;gap:12px}
+#catalog-controls fieldset{border:0;padding:0;min-width:0;margin:0}
+#catalog-controls legend{font-size:13px;font-weight:650;color:#25454c;margin-bottom:6px}
+#catalog-controls .choices,.group-tools{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.group-tools{justify-content:space-between;gap:12px}
+#catalog-controls .choices label{display:flex;flex-direction:row;gap:8px;align-items:center;cursor:pointer;padding:8px 11px;min-height:42px;border:1px solid #d3dfe2;border-radius:9px;background:white;overflow-wrap:anywhere;font-size:14px;font-weight:500}
+#catalog-controls .choices label:has(:checked){background:#d8f2ea;border-color:#11645e;color:#094e49}
+#catalog-controls .choices input{margin:0;flex:none}
+.facet-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;padding-top:12px;border-top:1px solid #d3dfe2}
+@media(max-width:650px){.facet-grid{grid-template-columns:1fr}}
+.catalog-bar{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:14px 0;color:#47626b;font-size:14px}
+#bulk-open{margin-left:auto}
+#bulk-open:disabled{cursor:default}
+#page-products input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:#11645e;cursor:pointer}
+#page-products .catalog-group th{background:#dff1ed;color:#08564d;font-size:14px;text-transform:none;letter-spacing:0;position:static}
+#page-products .toolbar{flex-wrap:wrap;max-width:100%}
+#page-products .muted{font-size:13px;margin-top:4px}
+#bulk-dialog{width:min(580px,92vw)}
 </style></head>
 <body>
   <div id="boot-loader" class="boot-loader">
@@ -1558,22 +1577,36 @@ button:disabled {opacity:.6;cursor:wait}
             <div class="panel-head wrap">
               <div>
                 <h3>Products</h3>
-                <p>Manage SKU, GST, HSN, expiry and variants.</p>
+                <p>Organize inventory by company, category and garment type.</p>
               </div>
               <div class="toolbar">
-                <input id="product-search" class="search" placeholder="Search products">
+                <input id="product-search" class="search" placeholder="Search products, SKU or group" aria-label="Search products">
                 <button id="import-products-btn" class="btn ghost">⬆ Import CSV</button>
                 <button id="add-product-btn" class="btn primary">Add Product</button>
               </div>
             </div>
-            <div class="table-wrap">
+            <div id="catalog-controls" onchange="renderProducts()">
+<div class="group-tools"><fieldset><legend>Group by</legend><div id="group-by" class="choices">
+<label><input type="checkbox" value="company">Company</label>
+<label><input type="checkbox" value="category">Category</label>
+<label><input type="checkbox" value="garment_type">Garment type</label>
+</div></fieldset>
+<label>Sort by<select id="sort-by"><option value="name">Name A–Z</option><option value="company">Company A–Z</option><option value="category">Category A–Z</option><option value="garment_type">Type A–Z</option><option value="stock">Highest stock</option></select></label></div>
+<div class="facet-grid">
+<fieldset><legend>Companies</legend><div id="filter-company" class="choices"></div></fieldset>
+<fieldset><legend>Categories</legend><div id="filter-category" class="choices"></div></fieldset>
+<fieldset><legend>Garment types</legend><div id="filter-garment_type" class="choices"></div></fieldset>
+</div><small>Tick any matching options. Leave a section unchecked to include all.</small>
+</div>
+<div class="catalog-bar"><span id="catalog-total" aria-live="polite"></span><button class="text-btn" onclick="clearGroups()">Clear filters</button><button id="bulk-open" class="btn ghost" disabled onclick="openBulk()">Assign groups</button></div>
+<div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Product</th>
+                    <th><input type="checkbox" id="mark-all" aria-label="Select all visible products" onchange="document.querySelectorAll('#products-table input').forEach(e=>e.checked=this.checked);checkProducts()"></th><th>Product / Company</th>
                     <th>SKU</th>
                     <th>Size</th>
-                    <th>Category</th>
+                    <th>Category / Type</th>
                     <th>Stock</th>
                     <th>Price</th>
                     <th>GST</th>
@@ -1590,7 +1623,7 @@ button:disabled {opacity:.6;cursor:wait}
         <section id="page-stock" class="page">
           <div class="layout-2">
               <div class="panel" id="delivery-form">
- <div class="stock-heading"><h3>New delivery</h3><button id="reset-stock" class="btn ghost" hidden>Reset stock</button></div>
+ <div class="stock-heading"><h3>New delivery</h3><span id="reset-slot"></span></div>
  <div class="form-grid">
  <label>Supplier / source<input id="stock-source" placeholder="Supplier name" required></label>
  <label>Received on<input id="stock-date" type="date" required></label>
@@ -1890,7 +1923,7 @@ button:disabled {opacity:.6;cursor:wait}
         <label>Name<input id="p-name" required></label>
         <label>SKU / Barcode<input id="p-sku"></label>
         <label>Size<input id="p-size" placeholder="e.g. 38, M, Free"></label>
-        <label>Category<input id="p-category" placeholder="General"></label>
+        <label>Company<input id="p-company" list="company-choices" placeholder="Company name"></label><label>Category<input id="p-category" list="category-choices" placeholder="General"></label><label>Garment type<input id="p-garment_type" list="garment_type-choices" placeholder="Shirt, Pant, Accessory…"></label>
         <label>Unit<input id="p-unit" placeholder="pcs"></label>
         <label>Selling price<input id="p-price" type="number" min="0" step="0.01"></label>
         <label>Purchase price<input id="p-purchase" type="number" min="0" step="0.01"></label>
@@ -1923,7 +1956,7 @@ button:disabled {opacity:.6;cursor:wait}
 
       <!-- Step 1: Upload -->
       <div id="import-step-upload" class="import-section active">
-        <p class="hint">Upload a CSV or Excel file. Required columns: <strong>name</strong>, <strong>selling_price</strong>. Optional: sku, size, category, unit, purchase_price, mrp, gst_rate, hsn, stock_qty.</p>
+        <p class="hint">Upload a CSV or Excel file. Required columns: <strong>name</strong>, <strong>selling_price</strong>. Optional: sku, size, company, garment_type, category, unit, purchase_price, mrp, gst_rate, hsn, stock_qty.</p>
 
         <div class="import-file-zone" id="import-file-zone">
           <input type="file" id="import-file-input" accept=".csv,.xlsx,.xls" class="hidden">
@@ -2405,6 +2438,8 @@ const FIELD_ALIASES = {
   selling_price:  ['selling_price', 'price', 'sale_price', 'sp', 'rate', 'sell_price', 'sellprice'],
   sku:            ['sku', 'barcode', 'code', 'product_code', 'item_code'],
   size:           ['size', 'size_name', 'variant_size'],
+  company: ['company','brand'],
+  garment_type: ['garment_type','type','product_type'],
   category:       ['category', 'cat', 'group', 'department'],
   unit:           ['unit', 'uom', 'unit_of_measure'],
   purchase_price: ['purchase_price', 'cost', 'cost_price', 'pp', 'buy_price', 'purchaseprice'],
@@ -2570,6 +2605,8 @@ async function runImportConfirm() {
         name,
         sku:            String(row.sku || '').trim() || null,
         size:           String(row.size || '').trim() || null,
+        ...(cleanGroup(row.company)?{company:cleanGroup(row.company)}:{}),
+        ...(cleanGroup(row.garment_type)?{garment_type:cleanGroup(row.garment_type)}:{}),
         category:       String(row.category || '').trim() || 'General',
         unit:           String(row.unit || defaultUnit).trim() || 'pcs',
         selling_price:  sellingPrice,
@@ -2812,7 +2849,7 @@ function wireAuthEvents() {
 function wireAppEvents() {
   if (state.wired) return;
   state.wired = true;
-  $('reset-stock').onclick = resetStock;
+
   $('bill-variant').onchange = showPrice;
   document.querySelectorAll('#manual-customer-box input,#bill-date,#bill-payment,#bill-notes')
     .forEach(input => input.oninput = renderBillLines);
@@ -2941,20 +2978,36 @@ async function enterApp() {
 }
 
 async function detectRole() {
+  state.role = 'employee';
+  state.verifiedOwner = null;
+  $('reset-slot').replaceChildren();
   try {
-    const userId = state.session.user.id;
-    const { data, error } = await state.client
-      .from('employee_profiles')
-      .select('id')
-      .eq('employee_user_id', userId)
-      .maybeSingle();
-
-    if (error) throw error;
-    state.role = data ? 'employee' : 'owner';
-  } catch (e) {
-    state.role = 'employee';
-    toast('Could not verify owner access. Sign in again to retry.');
+    const userId = state.session?.user?.id;
+    if (!userId) return;
+    const {data,error} = await state.client.rpc('effective_owner_id');
+    if (error || !data) throw error || new Error('Unknown role');
+    if (data === userId && userId === state.session?.user?.id) {
+      state.role = 'owner';
+      state.verifiedOwner = userId;
+    }
+  } catch {
+    toast('Owner access unavailable. Sign in again to retry.');
   }
+}
+
+function canResetStock(){
+  return state.role === 'owner' && !!state.verifiedOwner && state.verifiedOwner === state.session?.user?.id;
+}
+function renderResetControl(){
+  const slot = $('reset-slot');
+  if (!canResetStock()) return slot.replaceChildren();
+  if ($('reset-stock')) return;
+  const btn = document.createElement('button');
+  btn.id = 'reset-stock';
+  btn.className = 'btn ghost';
+  btn.textContent = 'Reset stock';
+  btn.onclick = resetStock;
+  slot.replaceChildren(btn);
 }
 
 function applyRoleUI() {
@@ -2992,16 +3045,24 @@ async function allRows(table, column, ascending) {
 }
 
 async function resetStock() {
-  if (state.role !== 'owner' || state.billLines.length || delivery.length || savingDelivery) return toast('Save or clear your draft first');
-  if (prompt('Zero every product and variant for this business? Older challans will no longer affect stock. This cannot be undone. Type RESET to continue.') !== 'RESET') return;
-  $('reset-stock').disabled = true;
+  if (!canResetStock()) return toast('Only the owner can reset stock.');
+  const button = $('reset-stock');
+  if (!button || button.disabled) return;
+  if (state.billLines.length || delivery.length || savingDelivery) return toast('Save or clear your draft first');
+  button.disabled = true;
   try {
+    await detectRole();
+    applyRoleUI();
+    renderResetControl();
+    if (!canResetStock()) return toast('Only a verified owner can reset stock.');
+    if (state.billLines.length || delivery.length || savingDelivery) return toast('Save or clear your draft first');
+    if (prompt('Zero every product and variant for this business? Older challans will no longer affect stock. This cannot be undone. Type RESET to continue.') !== 'RESET') return;
     const {error} = await state.client.rpc('reset_stock');
     if (error) throw error;
     if (await refresh()) toast('Stock reset. Receive your new quantities below.');
     else toast('Stock reset. Reload to see current balances.');
   } catch (err) { toast(err.message); }
-  finally { $('reset-stock').disabled = false; }
+  finally { button.disabled = false; }
 }
 
 async function refresh() {
@@ -3293,19 +3354,115 @@ function renderDashboard() {
 }
 
 // ── Products ──────────────────────────────────────────────────────────────────
+const facets = {company:'Company',category:'Category',garment_type:'Garment type'};
+const compareNames = new Intl.Collator('en-IN',{numeric:true,sensitivity:'base'}).compare;
+const cleanGroup = value => String(value ?? '').trim().replace(/\s+/g,' ');
+const groupName = (p,k) => cleanGroup(p[k]) || (k==='category'?'General':'');
+const groupKey = (p,k) => normalizeText(groupName(p,k));
+function checkedValues(box){
+  return new Set([...box.querySelectorAll('input:checked')].map(el=>el.value));
+}
+function groupOptions(){
+  for(const [key,title] of Object.entries(facets)){
+    const values=new Map();
+    for(const p of state.products) values.set(groupKey(p,key),groupName(p,key));
+    const box=$('filter-'+key);
+    const signature=JSON.stringify([...values]);
+    if(box.dataset.options===signature) continue;
+    const previous=checkedValues(box);
+    box.dataset.options=signature;
+    box.replaceChildren();
+    for(const [id,label] of [...values].sort((a,b)=>compareNames(a[1],b[1]))){
+      const option=document.createElement('label'), check=document.createElement('input');
+      check.type='checkbox';
+      check.value=id;
+      check.checked=previous.has(id);
+      option.append(check,label||'Unassigned');
+      box.append(option);
+    }
+    if(!values.size) box.textContent='No products yet';
+    if(key==='garment_type'){
+      for(const type of ['Shirt','Pant','Accessory','T-shirt','Jeans','Jacket','Shorts','Kurta','Dress'])
+        if(!values.has(normalizeText(type))) values.set(normalizeText(type),type);
+    }
+    $(key+'-choices').replaceChildren(...[...values.values()].filter(Boolean).sort(compareNames).map(v=>new Option(v,v)));
+  }
+}
+function clearGroups(){
+  $('product-search').value='';
+  document.querySelectorAll('#catalog-controls input').forEach(el=>el.checked=false);
+  document.querySelectorAll('#catalog-controls select').forEach(el=>el.selectedIndex=0);
+  renderProducts();
+}
+function selectedProducts(){
+  return [...document.querySelectorAll('#products-table input:checked')].map(el=>el.value);
+}
+function checkProducts(){
+  const n=selectedProducts().length, total=document.querySelectorAll('#products-table input').length;
+  $('mark-all').checked=!!n && n===total;
+  $('mark-all').indeterminate=n>0 && n<total;
+  $('bulk-open').disabled=!n;
+  $('bulk-open').textContent=n?'Assign groups ('+n+')':'Assign groups';
+}
+function openBulk(){
+  for(const k in facets) $('bulk-'+k).value='';
+  $('bulk-title').textContent='Organize '+selectedProducts().length+' selected products';
+  $('bulk-dialog').showModal();
+}
+async function applyBulk(){
+  const ids=selectedProducts(), patch={};
+  for(const key in facets){
+    const value=cleanGroup($('bulk-'+key).value);
+    if(value) patch[key]=value;
+  }
+  if(!ids.length||!Object.keys(patch).length) return toast('Choose a product and enter a group.');
+  if(ids.length>100) return toast('Select up to 100 products at a time.');
+  $('bulk-save').disabled=true;
+  try {
+    const {error,data}=await state.client.from('products').update(patch).in('id',ids).select('id');
+    if(error) throw error;
+    $('bulk-dialog').close();
+    if(await refresh()) toast(data.length+' of '+ids.length+' products updated');
+  }catch(err){toast(err.message)}
+  finally{$('bulk-save').disabled=false}
+}
 function renderProducts() {
-  const q = $('product-search').value.toLowerCase();
-  const rows = state.products
-    .filter((p) => !q || [p.name, p.sku, p.category, p.size].join(' ').toLowerCase().includes(q))
-    .map((p) => {
+  groupOptions();
+  const q=normalizeText($('product-search').value);
+  const group=[...checkedValues($('group-by'))], sort=$('sort-by').value;
+  const keys=Object.keys(facets);
+  const filters=Object.fromEntries(keys.map(k=>[k,checkedValues($('filter-'+k))]));
+  const visible=state.products.filter(p=>keys.every(k=>!filters[k].size||filters[k].has(groupKey(p,k))) &&
+    normalizeText([p.name,p.sku,p.size,...keys.map(k=>groupName(p,k))].join(' ')).includes(q));
+  const groups=new Map();
+  for(const p of visible){
+    const key=JSON.stringify(group.map(k=>groupKey(p,k)));
+    if(!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(p);
+  }
+  $('catalog-total').textContent=visible.length+' of '+state.products.length+' products';
+  const rows=[];
+  for(const [key,items] of [...groups].sort((a,b)=>compareNames(a[0],b[0])||a[0].localeCompare(b[0]))){
+    if(group.length){
+      const totals=new Map();
+      for(const p of items){
+        const unit=p.unit||'pcs';
+        totals.set(unit,(totals.get(unit)||0)+Number(currentStock(p)));
+      }
+      const stock=[...totals].map(([unit,n])=>n+' '+unit).join(', ');
+      rows.push(`<tr class="catalog-group"><th colspan="9">${esc(group.map(k=>groupName(items[0],k)||'Unassigned').join(' / '))} · ${items.length} ${items.length===1?'product':'products'} · ${esc(stock)}</th></tr>`);
+    }
+    items.sort((a,b)=>(sort==='stock'?currentStock(b)-currentStock(a):compareNames(a[sort]||'',b[sort]||''))||compareNames(a.name,b.name));
+    rows.push(...items.map(p=>{
       const vars = variantsFor(p.id);
       const variantText = vars.length ? `<div class="muted">${vars.length} variant${vars.length === 1 ? '' : 's'}</div>` : '';
       const stockClass = currentStock(p) <= Number(state.settings.low_stock_threshold || 10) ? 'amber' : 'green';
       return `<tr>
-        <td><strong>${esc(p.name)}</strong>${variantText}</td>
+        <td><input type="checkbox" value="${esc(p.id)}" aria-label="Select ${esc(p.name)}" onchange="checkProducts()"></td>
+        <td><strong>${esc(p.name)}</strong><div class="muted">${esc(p.company||'—')}</div>${variantText}</td>
         <td>${esc(p.sku || '—')}</td>
         <td>${esc(p.size || '—')}</td>
-        <td>${esc(p.category || 'General')}</td>
+        <td>${esc(p.category || 'General')}<div class="muted">${esc(p.garment_type||'—')}</div></td>
         <td><span class="pill ${stockClass}">${currentStock(p)} ${esc(p.unit || 'pcs')}</span></td>
         <td>₹${money(p.selling_price)}</td>
         <td>${Number(p.gst_rate || 0)}%</td>
@@ -3315,9 +3472,10 @@ function renderProducts() {
     Delete
   </button>
 </td>      </tr>`;
-    });
-  $('products-table').innerHTML = rows.join('') || emptyRow(8, 'No products yet. Add one or import from CSV.');
-  populateProductSelects();
+    }));
+  }
+  $('products-table').innerHTML=rows.join('') || emptyRow(9,state.products.length?'No matches. Try clearing filters.':'Add your first product.');
+  checkProducts();
 }
 
 function populateProductSelects() {
@@ -3360,7 +3518,7 @@ function showPrice() {
 function openProductDialog() {
   $('product-dialog-title').textContent = 'Add Product';
   $('product-id').value = '';
-  ['p-name','p-sku','p-size','p-category','p-price','p-purchase','p-mrp','p-hsn','p-expiry'].forEach((id) => $(id).value = '');
+  ['p-name','p-sku','p-size','p-company','p-garment_type','p-category','p-price','p-purchase','p-mrp','p-hsn','p-expiry'].forEach((id) => $(id).value = '');
   $('p-unit').value = state.settings.default_unit || 'pcs';
   $('p-gst').value  = state.settings.default_gst  || 12;
   $('variant-editor').innerHTML = '';
@@ -3375,6 +3533,8 @@ window.editProduct = function (id) {
   $('p-name').value       = p.name || '';
   $('p-sku').value        = p.sku || '';
   $('p-size').value       = p.size || '';
+  $('p-company').value=p.company||'';
+  $('p-garment_type').value=p.garment_type||'';
   $('p-category').value   = p.category || '';
   $('p-unit').value       = p.unit || 'pcs';
   $('p-price').value      = p.selling_price || 0;
@@ -3415,7 +3575,9 @@ async function saveProduct() {
       name,
       sku:           $('p-sku').value.trim()      || null,
       size:          $('p-size').value.trim()     || null,
-      category:      $('p-category').value.trim() || 'General',
+      company: cleanGroup($('p-company').value)||null,
+      garment_type: cleanGroup($('p-garment_type').value)||null,
+      category: cleanGroup($('p-category').value) || 'General',
       unit:          $('p-unit').value.trim()     || 'pcs',
       selling_price: price,
       purchase_price: Number($('p-purchase').value || 0),
@@ -3540,7 +3702,7 @@ async function receiveStock(){
   }
 }
 function renderStock(){
-  $('reset-stock').hidden=state.role!=='owner';
+  renderResetControl();
   const groups=new Map(), products=new Map(state.products.map(p=>[p.id,p])), variants=new Map(state.variants.map(v=>[v.id,v]));
   for(const m of state.stockMovements){
     const key=m.receipt_id||m.id;
@@ -4423,5 +4585,5 @@ boot();
 
 </script>
 <script async src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-</body>
+<dialog class="dialog" id="bulk-dialog"><div class="dialog-card"><h3 id="bulk-title"></h3><p>Filled fields replace the current values. Leave a field blank to keep it.</p><div class="form-grid"><label>Company<input id="bulk-company" list="company-choices" placeholder="Keep existing"></label><label>Category<input id="bulk-category" list="category-choices" placeholder="Keep existing"></label><label>Garment type<input id="bulk-garment_type" list="garment_type-choices" placeholder="Keep existing"></label></div><div class="catalog-bar"><button class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn primary" id="bulk-save" onclick="applyBulk()">Apply changes</button></div></div></dialog><datalist id="company-choices"></datalist><datalist id="category-choices"></datalist><datalist id="garment_type-choices"></datalist></body>
 </html>
